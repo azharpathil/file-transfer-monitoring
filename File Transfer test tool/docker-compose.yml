@@ -1,0 +1,27 @@
+# Test tool for the file transfer monitor. DEV ONLY.
+# Start the monitor first, in its own folder. Then here: docker compose up -d     and open http://localhost:8083
+name: file-transfer-test-tool
+
+services:
+  tool:
+    build: .
+    image: file-transfer-test-tool:dev
+    command: sh -c "cp /src/*.py /src/*.html . && exec python app.py"
+    env_file: ["../File Transfer monitor/.env"]  # the made-up S3 keys of the test services
+    environment:
+      HOST: 0.0.0.0
+      MONITOR_URL: http://monitor:8082
+      S3_URL: http://s3:8333
+      ES_URL: http://elasticsearch:9200
+      STATE_FILE: /state/state.json
+    volumes: [".:/src:ro", "state:/state"]
+    ports: ["127.0.0.1:8083:8083"]  # this computer only
+    restart: unless-stopped
+
+networks:
+  default:
+    name: file-transfer-dev_default  # made by the monitor's docker compose
+    external: true
+
+volumes:
+  state:

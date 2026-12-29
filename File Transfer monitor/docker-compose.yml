@@ -1,0 +1,75 @@
+# The monitor. Start: docker compose up -d     Then open: http://localhost:8082
+# Test files come from another app, in the folder "File Transfer test tool".
+# DEV ONLY: no Elastic login and made-up keys. Ports open on this computer only,
+# except the monitor's page after two-pc/3-share-page.ps1 sets PAGE_BIND in .env.
+name: file-transfer-dev
+
+services:
+  s3:
+    image: chrislusf/seaweedfs:4.59
+    command: mini -dir=/data -filer.port.public=8889
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_KEY}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET}
+      S3_BUCKET: file-transfer
+    # 8333 is for programs. 8889 is the server's own page to look at the files; on this port nothing can be changed.
+    ports: ["127.0.0.1:8333:8333", "127.0.0.1:8889:8889"]
+    volumes: ["s3-data:/data", "./docker/dubai-time:/etc/localtime:ro"]  # its page shows Dubai time
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${ELASTIC_VERSION}
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+      ES_JAVA_OPTS: -Xms1g -Xmx1g
+    ports: ["127.0.0.1:9200:9200"]
+    volumes: ["es-data:/usr/share/elasticsearch/data"]
+
+  # The monitor and its page: http://localhost:8082. It copies the code from this folder when it starts,
+  # so after a change run: docker compose up -d --force-recreate monitor
+  monitor:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: file-transfer-monitor:dev
+    command: sh -c "cp /src/*.py /src/*.json . && exec python monitor.py --host 0.0.0.0"
+    environment:
+      S3_URL: http://s3:8333
+      ES_URL: http://elasticsearch:9200
+      OLLAMA_URL: ${OLLAMA_URL}
+      OLLAMA_MODEL: ${OLLAMA_MODEL}
+      AWS_ACCESS_KEY_ID: ${S3_KEY}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET}
+    volumes: [".:/src:ro", "monitor-data:/app/output"]
+    ports: ["${PAGE_BIND:-127.0.0.1}:8082:8082"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on: [s3, elasticsearch]
+
+  # Optional: docker compose --profile kibana up -d
+  kibana:
+    profiles: [kibana]
+    image: docker.elastic.co/kibana/kibana:${ELASTIC_VERSION}
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    ports: ["127.0.0.1:5601:5601"]
+    depends_on: [elasticsearch]
+
+  # Optional: docker compose --profile ollama up -d (needs an NVIDIA GPU)
+  ollama:
+    profiles: [ollama]
+    image: ollama/ollama:latest
+    volumes: ["ollama-models:/root/.ollama"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+volumes:
+  s3-data:
+  es-data:
+  monitor-data:
+  ollama-models:

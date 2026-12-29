@@ -1,0 +1,24 @@
+# Settings and keys of one computer. Copy .env.example to .env instead.
+.env
+*.pem
+*.key
+
+# Made by running the apps
+__pycache__/
+.venv/
+output/
+data/
+.DS_Store
+
+# Only on our own computers: readers for the log wording of a real system, and older versions
+puller.py
+guessed_logs.py
+config.puller.json
+PULLER.md
+test_puller.py
+test_pipeline.py
+sample_pipeline.py
+older-version/
+.github/modernize/
+*.zip
+*.pptx

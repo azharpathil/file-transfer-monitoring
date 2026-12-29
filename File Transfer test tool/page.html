@@ -1,0 +1,63 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>File transfer test tool</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1214);--ink:light-dark(#111,#eef3f5);--dim:light-dark(#595959,#a5b0b5);--line:light-dark(#d9d9d9,#2f3a3f);--soft:light-dark(#f2f2f2,#1b2326)}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+.w{max-width:1160px;margin:auto;padding:0 18px}header{background:#0b4f5c;color:#fff;padding:20px 0}h1{font-size:32px;line-height:1.1;margin:0 0 6px}header p{margin:0;max-width:75ch}header a{color:#fff;font-weight:700}
+h2{font-size:22px;margin:30px 0 8px}h3{font-size:17px;margin:20px 0 8px}main p{margin:6px 0 10px;max-width:85ch}.dim{color:var(--dim);font-size:14px}.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button,select,input{font:inherit;padding:7px 13px;min-height:40px;border:2px solid currentColor;background:transparent;color:inherit}button{font-weight:700;cursor:pointer}button:hover:not(:disabled){background:var(--soft)}button:disabled{opacity:.45;cursor:default}
+button[aria-pressed=true],button[aria-pressed=true]:hover:not(:disabled){background:var(--ink);color:var(--bg)}:focus-visible{outline:3px solid #ff4a1c;outline-offset:2px}input{width:240px}
+.row{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1.5fr);gap:14px;align-items:center;border-top:1px solid var(--line);padding:9px 0}.row b{overflow-wrap:anywhere}.row .bar{justify-content:flex-end}.row button{min-height:34px;padding:3px 10px;font-size:14px}
+.tag{display:inline-block;padding:2px 9px;font-size:14px;font-weight:700;background:#ff4a1c;color:#140500}.tag.ok{background:var(--soft);color:inherit}.tag.soon{background:transparent;color:var(--dim);outline:1px dashed var(--line)}.tag.late{background:#ffc233;color:#221600}.tag.found{background:#0b6b45;color:#fff}.tag.wait{background:transparent;color:inherit;outline:1px dashed currentColor}.tag.none{background:var(--soft);color:inherit}
+.src{display:grid;grid-template-columns:minmax(0,1fr) 230px minmax(0,2fr);gap:14px;align-items:center;border-top:1px solid var(--line);padding:9px 0}.src select{width:100%}.res{border-top:1px solid var(--line);padding:9px 0;display:grid;grid-template-columns:78px minmax(0,1fr) minmax(0,2fr);gap:14px}#now{margin:14px 0 6px}#now>div{display:grid;grid-template-columns:170px minmax(0,1fr);gap:14px;align-items:start;padding:7px 0;border-top:1px solid var(--line)}#now .tag{font-size:16px;text-align:center;font-variant-numeric:tabular-nums}.go{background:#ff4a1c;color:#140500;border-color:#ff4a1c}.go:hover:not(:disabled){background:#ff6b45}
+#msg{position:sticky;top:0;z-index:1;background:var(--bg);font-weight:700;margin:0;padding:8px 0}#msg:empty{display:none}.act{border-top:2px solid var(--ink);padding:10px 0 14px}.act pre{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 Consolas,ui-monospace,monospace}[hidden]{display:none!important}
+@media(max-width:680px){#now>div,.src,.res{grid-template-columns:1fr;gap:6px}.row{grid-template-columns:1fr auto}.row .bar{grid-column:1/-1;justify-content:flex-start}}</style></head><body>
+<header><div class=w><h1>File transfer test tool</h1><p>Plays the sources and the transfer jobs in real time: files keep arriving in S3 with their logs in Elastic, until you stop them or give them a problem. See the result in <a href="http://localhost:8082" target=_blank rel=noopener>the monitor</a>, and the files on <a href="http://localhost:8889/buckets/demo-files/" target=_blank rel=noopener>the S3 server</a>.</p></div></header>
+<main class=w><p id=wait></p><p id=msg role=status></p><div id=tool hidden>
+<h2>Live scenarios</h2><p>A scenario starts now and changes only the files that arrive from now on, like a real problem. This page tells you when the monitor has found it.</p>
+<div class=bar><button class=go data-live=gone data-source="*">Stop all new files</button><button data-live=ok data-source="*">Start all again</button><button id=missed data-do=late data-all="*">Send the missed files now</button></div>
+<h3>Ready-made</h3><div class=bar id=cases></div><p class=dim id=about></p>
+<div id=now aria-label="Running now"></div>
+<h3>One source</h3><div id=live></div>
+<h2>Results</h2><div id=runs></div><p class=dim id=noruns>No results yet.</p>
+<h2>Single files</h2><div class=bar><label>Source <select id=source><option value="">All sources</option></select></label><label>Name <input id=find type=search placeholder="for example PAY"></label></div>
+<div class=bar id=bulk style="margin-top:10px" hidden><span id=many></span><button data-do=on_time data-all=1>Add all on time</button><button data-do=late data-all=1>Add all late</button></div>
+<div id=rows></div><p class=dim id=more></p>
+<h2>What this tool did last</h2><div id=done><p class=dim>Nothing by hand yet.</p></div></div></main>
+<script>
+const $=i=>document.getElementById(i),el=(t,c,x)=>{const n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=x;return n};
+const lock=v=>document.querySelectorAll("button,#live select").forEach(x=>x.disabled=v);let busy=false,shown="",turn=0;
+// Redraws a part only when it changed, and keeps the keyboard focus on the same button
+function draw(box,data,make){const k=JSON.stringify(data);if(box.dataset.k===k)return;const a=box.contains(document.activeElement)?document.activeElement.dataset.k2:null;box.dataset.k=k;box.replaceChildren(...make(data));
+if(a){const b=[...box.querySelectorAll("[data-k2]")].find(x=>x.dataset.k2===a);if(b)b.focus()}}
+function button(text,d,label){const b=el("button","",text);Object.assign(b.dataset,d);b.dataset.k2=JSON.stringify(d);if(label)b.setAttribute("aria-label",text+": "+label);b.disabled=busy;return b}
+function row(r){const d=el("div","row"),a=el("div"),s=el("div"),b=el("div","bar");a.append(el("b","",r.name),el("div","dim",r.source+", due "+r.due));s.append(el("span","tag "+r.kind,r.state));
+if(r.kind!=="ok"&&r.kind!=="soon")b.append(button("Add on time",{do:"on_time",file:r.id},r.name));
+if(r.can_late&&r.kind!=="late")b.append(button("Add late",{do:"late",file:r.id},r.name));
+if(r.kind==="soon")b.append(button("Do not send",{do:"delete",file:r.id},r.name));else if(r.here)b.append(button("Delete",{do:"delete",file:r.id},r.name));
+d.append(a,s,b);return d}
+const TAG={found:"Found",wait:"Waiting",miss:"Not found yet",none:"Repaired"};
+// The rows with a list to choose from are made once and then only updated, so an open list stays open
+function sources(x){const box=$("live");if(!box.children.length)for(const s of x.sources){const d=el("div","src"),a=el("div"),l=el("select"),t=el("div");a.append(el("b","",s.name),el("div","dim"));
+l.setAttribute("aria-label","What "+s.name+" does from now on");l.dataset.source=s.name;l.append(new Option("Normal","ok"),...x.live.map(v=>new Option(v[1],v[0])));t.append(el("span"),el("span"));d.append(a,l,t);box.append(d)}
+x.sources.forEach((s,i)=>{const d=box.children[i],l=d.querySelector("select"),[tag,text]=d.lastChild.children,put=(n,v)=>{if(n.textContent!==v)n.textContent=v};
+put(d.querySelector(".dim"),s.next?"Next file due "+s.next:"No more files today");if(!busy&&l.value!==s.do)l.value=s.do;tag.className=s.result?"tag "+s.result:"";put(tag,s.result?TAG[s.result]:"");
+put(text,s.result?" Since "+s.since+", "+s.hit+(s.hit===1?" file":" files")+" so far.":"Files arrive on time.");text.className=s.result?"":"dim"})}
+const left=n=>n?(n>=60?Math.floor(n/60)+" min ":"")+n%60+" s left":"any moment now";
+function running(x){const l=x.sources.filter(s=>s.result);draw($("now"),l.map(s=>[s.name,s.result,s.result==="wait"?s.left==null?"Tomorrow":left(s.left):TAG[s.result],s.text]).sort((a,b)=>(a[2]==="Tomorrow")-(b[2]==="Tomorrow")),r=>r.map(([name,kind,tag,text])=>{const d=el("div"),t=el("div");t.append(el("b","",name+": "),document.createTextNode(text));d.append(el("span","tag "+kind,tag),t);return d}));
+return l.length}
+function result(r){const d=el("div","res"),a=el("div"),b=el("div");a.append(el("b","",r.source),el("div","",r.name),el("div","dim",r.files+(r.files===1?" file":" files")+(r.running?", still running":"")));b.append(el("span","tag "+r.result,TAG[r.result]),el("div","",r.text));d.append(el("div","",r.time),a,b);return d}
+async function look(){const t=++turn;let x;try{x=await(await fetch("/state?"+new URLSearchParams({source:$("source").value,find:$("find").value.trim()}),{cache:"no-store"})).json()}catch{$("wait").hidden=false;$("wait").textContent="The test tool does not answer. Check: docker compose ps";return}
+if(t!==turn)return;$("wait").hidden=x.ready;$("wait").textContent=x.message;$("tool").hidden=!x.ready;if(!x.ready)return;
+draw($("cases"),[x.cases,x.case],()=>x.cases.map(c=>{const b=button(c[1],{case:c[0]});b.setAttribute("aria-pressed",c[0]===x.case);return b}));
+const c=x.cases.find(c=>c[0]===x.case);sources(x);const n=running(x);$("about").textContent=(c?c[2]+" ":"")+"It is "+x.time+". "+(n?"Let it run until it says Found. Another scenario ends this one. ":"")+"Normal day also repairs everything.";draw($("runs"),x.runs,r=>r.map(result));$("noruns").hidden=x.runs.length>0;$("missed").hidden=!x.sources.some(s=>s.changed);
+if($("source").options.length===1)for(const s of x.sources)$("source").append(new Option(s.name,s.name));
+const s=x.sources.find(s=>s.name===$("source").value);$("bulk").hidden=!(s&&s.changed);if(s)$("many").textContent=s.changed+" of "+s.files+" files changed by you or a scenario:";
+draw($("rows"),x.rows,r=>r.map(row));$("more").textContent=x.found>x.rows.length?"Showing "+x.rows.length+" of "+x.found+" files. Pick a source or type a name to see others.":x.found?"":"No file with this name.";
+if(x.done.length)draw($("done"),x.done,d=>d.map(a=>{const n=el("div","act");n.append(el("b","",a.time+"  "+a.text));
+const l=[...a.files.map(f=>"S3 saved    "+f),...(a.more?["            and "+a.more+" more files"]:[]),...(a.removed?["S3 removed  "+a.removed]:[]),...a.logs.map(g=>"Log         "+g)];n.append(el("pre","",l.join("\n")));return n}))}
+document.addEventListener("click",ev=>{const b=ev.target.closest("button");if(!b||!(b.dataset.do||b.dataset.case||b.dataset.live))return;
+send(b.dataset.case?{action:"case",case:b.dataset.case}:b.dataset.live?{action:"live",what:b.dataset.live,source:b.dataset.source}:{action:b.dataset.do,file:b.dataset.file||"",source:b.dataset.all==="*"?"*":b.dataset.all?$("source").value:""})});
+$("live").addEventListener("change",ev=>send({action:"live",what:ev.target.value,source:ev.target.dataset.source}));
+async function send(q){if(busy)return;busy=true;lock(true);$("msg").textContent="Working...";
+let text=q.action==="live"?(q.what==="ok"?"Done. New files arrive on time again.":"Started. The countdown shows when the monitor should find it."):q.action==="case"?(q.case==="normal"?"Done. Everything is repaired.":"Started. The countdown shows when the monitor should find it."):"Done. It is in S3 and Elastic; the monitor shows it within about 10 seconds.";try{const r=await fetch("/do",{method:"POST",body:new URLSearchParams(q)});if(!r.ok)text=await r.text()}catch{text="Not done. The test tool does not answer."}
+busy=false;lock(false);await look();lock(false);$("msg").textContent=text;clearTimeout(shown);shown=setTimeout(()=>$("msg").textContent="",8000)}
+$("source").onchange=look;$("find").oninput=look;look();setInterval(look,2000)</script></body></html>
